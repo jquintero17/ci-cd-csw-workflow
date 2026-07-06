@@ -37,6 +37,6 @@ spec:
       - name: nginx
         # Overridden at deploy time by `kubectl set image` in the CI/CD workflow.
         # Format: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/<ECR_REPOSITORY>
-        image: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/csw-workflow/nginx:latest
+        image: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/csw-demo/nginx:latest
         ports:
         - containerPort: 8080

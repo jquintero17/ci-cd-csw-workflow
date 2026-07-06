@@ -2,8 +2,7 @@
 
 CI/CD pipeline demo for **Cisco Secure Workload (CSW)** on **AWS**.
 
-This repo is an AWS port of the [csw-workflow](https://github.com/kadadhic/csw-workflow)
-demo (originally built for GCP). The objective is to demo a CI/CD pipeline that:
+The objective is to demo a CI/CD pipeline that:
 
 1. Builds a demo container app and pushes it to **Amazon ECR** (Elastic Container Registry).
 2. Provisions the necessary micro-segmentation policies via **Cisco Secure Workload** (Terraform).
@@ -20,19 +19,37 @@ runs three sequential jobs on `push` / `pull_request` to `main`:
 | `job2` | `terraform apply` the Cisco Secure Workload policies | Terraform + S3 backend |
 | `job3` | Deploy manifests + roll the new image to the cluster | Amazon EKS |
 
-## What changed from the GCP original
+## How the pipeline is triggered
 
-| Concern | GCP (original) | AWS (this repo) |
-|---------|----------------|-----------------|
-| Container registry | Artifact Registry (`asia-south1-docker.pkg.dev`) | Amazon ECR |
-| Auth | `google-github-actions/auth` | `aws-actions/configure-aws-credentials` |
-| Registry login | `gcloud auth configure-docker` | `aws-actions/amazon-ecr-login` |
-| Kubernetes | GKE (`get-gke-credentials`) | EKS (`aws eks update-kubeconfig`) |
-| Terraform backend | GCS bucket | S3 bucket + DynamoDB lock |
-| CSW scope naming | `...:GCP:...:gke-container-app` | `...:AWS:...:eks-container-app` |
+The pipeline runs on **GitHub Actions** — the same trigger model you use today,
+independent of the target cloud. The build/deploy jobs target AWS (ECR + EKS),
+but *what starts the pipeline* is still Git events on this repo:
 
-The Cisco Secure Workload Terraform (policies, clusters, enforcement) is cloud-agnostic —
-only the scope names and identifiers were renamed from `gke`/`GCP` to `eks`/`AWS`.
+```yaml
+on:
+  push:
+    branches: [ main ]        # any commit/merge to main runs the full pipeline
+  pull_request:
+    branches: [ main ]        # PRs run the pipeline for validation
+```
+
+So the trigger is unchanged from a GCP setup: push or merge to `main` (or open a
+PR against it) and GitHub Actions runs `job1 → job2 → job3`. You can also add:
+
+- **`workflow_dispatch`** — a manual "Run workflow" button in the Actions tab.
+- **`schedule`** — cron-based runs.
+- **`push: tags`** — trigger only on release tags (e.g. `v*`).
+
+GitHub Actions authenticates *into* AWS at runtime (via the
+`aws-actions/configure-aws-credentials` step) using the repo secrets below — no
+AWS-side trigger wiring is required.
+
+> **Optional — AWS-native triggering:** if you'd rather orchestrate inside AWS
+> instead of GitHub Actions, the equivalent is **AWS CodePipeline** (source stage
+> connected to this GitHub repo via a CodeStar connection) driving **CodeBuild**
+> stages for the build, `terraform apply`, and `kubectl` deploy. That moves the
+> trigger from `.github/workflows/` into a CodePipeline source webhook. This repo
+> uses GitHub Actions; CodePipeline is noted only as an alternative.
 
 ## Required GitHub Actions secrets
 
@@ -43,7 +60,7 @@ Configure these under **Settings → Secrets and variables → Actions**:
 | `AWS_ACCESS_KEY_ID` | AWS credentials for ECR + EKS access |
 | `AWS_SECRET_ACCESS_KEY` | AWS credentials for ECR + EKS access |
 | `AWS_REGION` | e.g. `us-east-1` |
-| `ECR_REPOSITORY` | ECR repo name, e.g. `csw-workflow/nginx` |
+| `ECR_REPOSITORY` | ECR repo name, e.g. `csw-demo/nginx` |
 | `EKS_CLUSTER_NAME` | Target EKS cluster name |
 | `TF_VAR_PATH` | Path to Terraform dir, e.g. `terraform-template/csw` |
 | `TF_VAR_API_KEY` | Cisco Secure Workload API key |
@@ -57,7 +74,7 @@ Configure these under **Settings → Secrets and variables → Actions**:
 
 ```bash
 # 1. ECR repository
-aws ecr create-repository --repository-name csw-workflow/nginx --region us-east-1
+aws ecr create-repository --repository-name csw-demo/nginx --region us-east-1
 
 # 2. Terraform state backend (S3 + DynamoDB lock)
 aws s3api create-bucket --bucket cicd-demo-tfm --region us-east-1
