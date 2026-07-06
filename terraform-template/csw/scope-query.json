@@ -1,0 +1,5 @@
+{ 
+    "type": "eq",
+    "field": "user_orchestrator_system/namespace",
+    "value": "webapp"
+}

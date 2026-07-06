@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-lb-service
+  namespace: webapp
+  labels:
+    app: webpod
+spec:
+  selector:
+    app: webpod
+  ports:
+    - port: 8080
+      targetPort: 8080
+      
+  type: LoadBalancer
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webpod
+  namespace: webapp
+  labels:
+    app: webpod
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: webpod
+  template:
+    metadata:
+      labels:
+        app: webpod
+    spec:
+      containers:
+      - name: nginx
+        # Overridden at deploy time by `kubectl set image` in the CI/CD workflow.
+        # Format: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/<ECR_REPOSITORY>
+        image: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/csw-workflow/nginx:latest
+        ports:
+        - containerPort: 8080

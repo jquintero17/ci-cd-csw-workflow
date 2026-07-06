@@ -1,0 +1,112 @@
+name: Cisco SecureWorkload TF flow (AWS)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY }}   # e.g. csw-workflow/nginx
+  EKS_CLUSTER_NAME: ${{ secrets.EKS_CLUSTER_NAME }}
+
+jobs:
+  job1:
+    name: building container app
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Dockerfile
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: build and push the docker image
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+      run: |
+        docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }} .
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
+
+  job2:
+    needs: job1
+    name: updating workload policies
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout tf code in runner environment
+      uses: actions/checkout@v4
+
+    - name: Setup Terraform CLI
+      uses: hashicorp/setup-terraform@v3
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Terraform init and validate
+      run: |
+        echo `pwd`
+        echo "tfpath ${{ secrets.TF_VAR_PATH }}"
+        echo "** Running Terraform Init**"
+        terraform init
+        
+        echo "** Running Terraform Validate**"
+        terraform validate
+      working-directory: ${{ secrets.TF_VAR_PATH }}
+
+    - name: Terraform plan and apply
+      run: |
+        echo `pwd`
+        echo "tfpath ${{ secrets.TF_VAR_PATH }}"        
+        echo "** Running Terraform Plan**"
+        terraform state rm secureworkload_enforce.enforced || true
+        terraform plan -var="api_key=${{ secrets.TF_VAR_API_KEY }}" -var="api_secret=${{ secrets.TF_VAR_API_SECRET }}" -var="api_url=${{ secrets.TF_VAR_API_URL }}"
+        
+        echo "** Running Terraform Apply**"
+        terraform apply -auto-approve  -var="api_key=${{ secrets.TF_VAR_API_KEY }}" -var="api_secret=${{ secrets.TF_VAR_API_SECRET }}" -var="api_url=${{ secrets.TF_VAR_API_URL }}"
+      working-directory: ${{ secrets.TF_VAR_PATH }}
+
+  job3:
+    needs: [job1,job2]
+    name: deploying to k8s cluster
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout folder
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Update kubeconfig for EKS
+      run: |
+        aws eks update-kubeconfig --region $AWS_REGION --name $EKS_CLUSTER_NAME
+
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Deploy to K8s
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+      run: |
+        kubectl apply -f k8s-manifests.yml
+        kubectl set image deployment/webpod nginx=$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }} -n webapp
